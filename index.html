@@ -245,14 +245,15 @@
 
     <!-- 邏輯控制腳本 -->
     <script>
-        window.onload = function() {
+        window.onload = async function() {
             const today = new Date();
             const dateString = today.getFullYear() + '/' + 
                                String(today.getMonth() + 1).padStart(2, '0') + '/' + 
                                String(today.getDate()).padStart(2, '0');
             document.getElementById('quoteDate').value = dateString;
             addRow(); 
-            autoResize(document.getElementById('notes')); 
+            autoResize(document.getElementById('notes'));
+            await bootstrapQuoteFromUrl();
         };
 
         function autoResize(el) {
@@ -646,6 +647,7 @@
         // 💾 儲存資料 (使用 File System Access API 讓使用者選擇路徑)
         async function saveData() {
             const data = {
+                app: 'door-quote',
                 cusName: document.getElementById('cusName').value,
                 cusPhone: document.getElementById('cusPhone').value,
                 quoteDate: document.getElementById('quoteDate').value,
@@ -727,6 +729,48 @@
             URL.revokeObjectURL(url);
         }
 
+        // 📂 套用報價單 JSON 資料至畫面（手動選檔與外部自動載入共用）
+        function applyQuoteData(data) {
+            if (!data || typeof data !== 'object') return;
+            document.getElementById('cusName').value = data.cusName || '';
+            document.getElementById('cusPhone').value = data.cusPhone || '';
+            document.getElementById('quoteDate').value = data.quoteDate || '';
+            document.getElementById('notes').value = data.notes || '';
+            
+            const tbody = document.getElementById('tableBody');
+            tbody.innerHTML = ''; 
+            
+            const items = Array.isArray(data.items) && data.items.length > 0 ? data.items : [{}];
+            items.forEach(item => {
+                const rowData = {};
+                COLUMNS.forEach(col => {
+                    rowData[col.key] = item[col.key] || '';
+                    if (col.mergeable) {
+                        rowData[col.hasKey] = item[col.hasKey] !== undefined ? item[col.hasKey] : true;
+                        rowData[col.spanKey] = item[col.spanKey] || 1;
+                    }
+                });
+
+                const newTr = generateRowHTML(rowData);
+                tbody.insertAdjacentHTML('beforeend', newTr);
+            });
+            
+            document.getElementById('imageContainer').innerHTML = '';
+            if (data.images && data.images.length > 0) {
+                data.images.forEach(imgData => {
+                    if (typeof imgData === 'string') {
+                        renderImage(imgData); 
+                    } else {
+                        renderImage(imgData.src, imgData.width, imgData.height); 
+                    }
+                });
+            }
+
+            const resizeAll = () => document.querySelectorAll('textarea.editable').forEach(ta => autoResize(ta));
+            resizeAll();
+            requestAnimationFrame(resizeAll);
+        }
+
         // 📂 載入資料 (相容舊版專案檔案)
         function loadData(event) {
             const file = event.target.files[0];
@@ -734,44 +778,63 @@
 
             const reader = new FileReader();
             reader.onload = function(e) {
-                const data = JSON.parse(e.target.result);
-                document.getElementById('cusName').value = data.cusName || '';
-                document.getElementById('cusPhone').value = data.cusPhone || '';
-                document.getElementById('quoteDate').value = data.quoteDate || '';
-                document.getElementById('notes').value = data.notes || '';
-                
-                const tbody = document.getElementById('tableBody');
-                tbody.innerHTML = ''; 
-                
-                data.items.forEach(item => {
-                    const rowData = {};
-                    COLUMNS.forEach(col => {
-                        rowData[col.key] = item[col.key] || '';
-                        if (col.mergeable) {
-                            rowData[col.hasKey] = item[col.hasKey] !== undefined ? item[col.hasKey] : true;
-                            rowData[col.spanKey] = item[col.spanKey] || 1;
-                        }
-                    });
-
-                    const newTr = generateRowHTML(rowData);
-                    tbody.insertAdjacentHTML('beforeend', newTr);
-                });
-                
-                document.getElementById('imageContainer').innerHTML = '';
-                if (data.images && data.images.length > 0) {
-                    data.images.forEach(imgData => {
-                        if (typeof imgData === 'string') {
-                            renderImage(imgData); 
-                        } else {
-                            renderImage(imgData.src, imgData.width, imgData.height); 
-                        }
-                    });
+                try {
+                    const data = JSON.parse(e.target.result);
+                    applyQuoteData(data);
+                } catch (err) {
+                    alert('解析檔案失敗，請確認是否為正確的報價單 JSON 檔。');
+                    console.error(err);
                 }
-
-                document.querySelectorAll('textarea.editable').forEach(ta => autoResize(ta));
                 event.target.value = ''; 
             };
             reader.readAsText(file);
+        }
+
+        // 🔗 啟動時自動接收外部雙擊 JSON 傳入的報價單資料（支援 #zimport=、#import=、#local=）
+        async function decompressQuoteBase64Url(b64url) {
+            let b64 = String(b64url).replace(/-/g, '+').replace(/_/g, '/');
+            while (b64.length % 4) b64 += '=';
+            const binStr = atob(b64);
+            const bytes = new Uint8Array(binStr.length);
+            for (let i = 0; i < binStr.length; i++) {
+                bytes[i] = binStr.charCodeAt(i);
+            }
+            const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
+            return await new Response(stream).text();
+        }
+
+        async function bootstrapQuoteFromUrl() {
+            const hash = window.location.hash ? window.location.hash.slice(1) : '';
+            if (!hash) return;
+            const params = new URLSearchParams(hash);
+            const localUrl = params.get('local');
+            const zimport = params.get('zimport');
+            const plainImport = params.get('import');
+            if (!localUrl && !zimport && !plainImport) return;
+
+            try {
+                let jsonText = '';
+                if (localUrl) {
+                    if (!/^http:\/\/127\.0\.0\.1:\d+\/payload\?token=[A-Za-z0-9_-]+$/.test(localUrl)) {
+                        throw new Error('不合法的本機資料來源網址');
+                    }
+                    const res = await fetch(localUrl, { cache: 'no-store' });
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    jsonText = await res.text();
+                } else if (zimport) {
+                    jsonText = await decompressQuoteBase64Url(zimport);
+                } else {
+                    jsonText = plainImport;
+                    if (jsonText.startsWith('%7B')) jsonText = decodeURIComponent(jsonText);
+                }
+
+                const data = JSON.parse(jsonText);
+                applyQuoteData(data);
+                window.history.replaceState({}, document.title, window.location.pathname);
+            } catch (err) {
+                console.error('自動載入報價單失敗:', err);
+                alert('無法自動載入報價單資料，請改用上方「📂 載入舊報價」按鈕手動選取檔案。');
+            }
         }
     </script>
 </body>
