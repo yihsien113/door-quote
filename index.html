@@ -170,8 +170,8 @@
 
     <!-- 工具列 (印出來時會消失) -->
     <div class="toolbar no-print">
-        <button class="btn-save" onclick="saveData()">💾 存成專案 (.json)</button>
-        <input type="file" id="loadFile" accept=".json" style="display:none" onchange="loadData(event)">
+        <button class="btn-save" onclick="saveData()">💾 存成專案 (.quote)</button>
+        <input type="file" id="loadFile" accept=".quote,.json,application/json" style="display:none" onchange="loadData(event)">
         <button class="btn-load" onclick="document.getElementById('loadFile').click()">📂 載入舊報價</button>
         <button class="btn-print" onclick="window.print()">🖨️ 列印 / 匯出 PDF</button>
     </div>
@@ -688,18 +688,24 @@
                             String(now.getMonth() + 1).padStart(2, '0') + 
                             String(now.getDate()).padStart(2, '0');
 
-            // 檔名改為：輸入的名稱_年月日.json
-            const defaultFileName = `${data.cusName || '未命名'}_${dateStr}.json`;
+            // 檔名改為：輸入的名稱_年月日.quote
+            const defaultFileName = `${data.cusName || '未命名'}_${dateStr}.quote`;
 
             // 判斷瀏覽器是否支援 showSaveFilePicker API (主流電腦版 Chrome/Edge 支援)
             if (window.showSaveFilePicker) {
                 try {
                     const handle = await window.showSaveFilePicker({
                         suggestedName: defaultFileName,
-                        types: [{
-                            description: 'JSON 專案檔',
-                            accept: { 'application/json': ['.json'] },
-                        }],
+                        types: [
+                            {
+                                description: '報價單專案檔 (.quote)',
+                                accept: { 'application/json': ['.quote'] },
+                            },
+                            {
+                                description: '舊版 JSON 專案檔 (.json)',
+                                accept: { 'application/json': ['.json'] },
+                            },
+                        ],
                     });
                     const writable = await handle.createWritable();
                     await writable.write(blob);
@@ -782,7 +788,7 @@
                     const data = JSON.parse(e.target.result);
                     applyQuoteData(data);
                 } catch (err) {
-                    alert('解析檔案失敗，請確認是否為正確的報價單 JSON 檔。');
+                    alert('解析檔案失敗，請確認是否為正確的報價單檔案 (.quote / .json)。');
                     console.error(err);
                 }
                 event.target.value = ''; 
